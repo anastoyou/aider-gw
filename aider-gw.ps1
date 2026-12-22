@@ -1,105 +1,92 @@
-# aider-gw: start Aider through your AI gateway, using the gateway's current tunnel URL.
+# aider-gw: start Aider through your AI gateway.
 #
-# The gateway saves its Cloudflare tunnel URL to the Neon table gateway_tunnels each
-# time it starts. This script reads that URL (over Neon's HTTPS query endpoint: no
-# drivers needed), checks the gateway answers, and runs Aider in the current folder.
+#   aider-gw              pick a model, then start Aider in the current folder
+#   aider-gw file1.py     any Aider arguments are passed through
+#   aider-gw --model anthropic/claude-opus-4-5    skip the model menu
+#   aider-gw --gw-url     only print the gateway's current address
 #
-#   aider-gw --gw-setup        save the Neon connection string, gateway key, instance, model
-#   aider-gw                   start Aider in the current folder
-#   aider-gw file1.py ...      any Aider arguments are passed through
-#   aider-gw --gw-url          only print the current gateway URL
-#
-# Settings: %USERPROFILE%\.aider-gw.json (or the path in AIDER_GW_CONFIG)
-# Last good URL, used when Neon cannot be reached: %USERPROFILE%\.aider-gw-last-url.txt
+# The gateway saves its tunnel address to the Neon table gateway_tunnels each time it
+# starts. This script reads the newest one, checks the gateway answers, then runs Aider.
 
 $ErrorActionPreference = 'Stop'
-$ConfigPath = if ($env:AIDER_GW_CONFIG) { $env:AIDER_GW_CONFIG } else { Join-Path $HOME '.aider-gw.json' }
-$LastUrlPath = [IO.Path]::ChangeExtension($ConfigPath, $null).TrimEnd('.') + '-last-url.txt'
-$DefaultModel = 'anthropic/claude-sonnet-4-5'
 
-function Read-Secret([string]$Prompt) {
-    $secure = Read-Host -Prompt $Prompt -AsSecureString
-    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-}
+# ---- built-in settings ----
+$NeonUrl    = 'postgresql://neondb_owner:npg_SnlY7QJwA0Ct@ep-raspy-term-bipv5c0q-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require'
+$GatewayKey = 'gw_FcNpY3q2PYqYI0j2X1MCInfIDh6cm73nINfGebvudvM'
 
-function Save-GwConfig {
-    Write-Host 'aider-gw setup. Values are saved to' $ConfigPath
-    $neon = Read-Secret 'Neon connection string (postgresql://...; input hidden)'
-    $key = Read-Secret 'Gateway API key (input hidden)'
-    $instance = Read-Host 'Gateway instance name [ANAS-ADMIN]'
-    if (-not $instance) { $instance = 'ANAS-ADMIN' }
-    $model = Read-Host "Aider model [$DefaultModel]"
-    if (-not $model) { $model = $DefaultModel }
-    $cfg = [ordered]@{ neon_url = $neon.Trim(); api_key = $key.Trim(); instance = $instance.Trim(); model = $model.Trim() }
-    $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding ASCII
-    # Only the current user may read the file: it holds two secrets.
-    icacls $ConfigPath /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
-    Write-Host 'Saved.'
-}
+$Models = @(
+    @{ Name = 'Opus';   Id = 'anthropic/claude-opus-4-5';   Note = 'strongest, slower' },
+    @{ Name = 'Sonnet'; Id = 'anthropic/claude-sonnet-4-5'; Note = 'balanced' },
+    @{ Name = 'Haiku';  Id = 'anthropic/claude-haiku-4-5';  Note = 'fastest' }
+)
+$LastUrlPath   = Join-Path $HOME '.aider-gw-last-url.txt'
+$LastModelPath = Join-Path $HOME '.aider-gw-model.txt'
 
-function Get-GwConfig {
-    if (-not (Test-Path $ConfigPath)) { throw "No settings yet. Run: aider-gw --gw-setup" }
-    $cfg = Get-Content $ConfigPath -Raw | ConvertFrom-Json
-    foreach ($name in 'neon_url', 'api_key', 'instance') {
-        if (-not $cfg.$name) { throw "Setting '$name' is empty in $ConfigPath. Run: aider-gw --gw-setup" }
-    }
-    if (-not $cfg.model) { $cfg | Add-Member -NotePropertyName model -NotePropertyValue $DefaultModel }
-    $cfg
-}
-
-function Get-TunnelUrl($cfg) {
-    # Host of the connection string: postgresql://user:password@HOST/db?options
-    if ($cfg.neon_url -notmatch '@([^/:?@]+)(:\d+)?/') { throw 'The Neon connection string has no host.' }
+function Get-TunnelUrl {
+    if ($NeonUrl -notmatch '@([^/:?@]+)(:\d+)?/') { throw 'The Neon connection string has no host.' }
     $neonHost = $Matches[1]
-    $body = @{ query = 'SELECT url, status, updated_at FROM gateway_tunnels WHERE instance = $1'
-               params = @($cfg.instance) } | ConvertTo-Json
+    $body = @{ query = "SELECT url, status, updated_at FROM gateway_tunnels " +
+                       "ORDER BY (status = 'online') DESC, updated_at DESC LIMIT 1"; params = @() } | ConvertTo-Json
     $r = Invoke-RestMethod -Method Post -Uri "https://$neonHost/sql" -TimeoutSec 20 `
-        -Headers @{ 'Neon-Connection-String' = $cfg.neon_url } -ContentType 'application/json' -Body $body
-    if (-not $r.rows -or $r.rows.Count -eq 0) { throw "No row for instance '$($cfg.instance)' in gateway_tunnels." }
+        -Headers @{ 'Neon-Connection-String' = $NeonUrl } -ContentType 'application/json' -Body $body
+    if (-not $r.rows -or $r.rows.Count -eq 0) { throw 'The gateway has not saved an address yet.' }
     $row = $r.rows[0]
     if ($row.status -ne 'online') {
-        Write-Warning "The gateway reported '$($row.status)' at $($row.updated_at). Trying the URL anyway."
+        Write-Warning "The gateway reported '$($row.status)' at $($row.updated_at). Trying the address anyway."
     }
     $row.url.TrimEnd('/')
 }
 
-function Test-Gateway([string]$url) {
-    try { Invoke-RestMethod -Uri "$url/health" -TimeoutSec 15 | Out-Null; $true } catch { $false }
+function Select-Model {
+    $last = if (Test-Path $LastModelPath) { (Get-Content $LastModelPath -Raw).Trim() } else { $Models[1].Id }
+    $default = 2
+    Write-Host ''
+    Write-Host 'Choose a model:'
+    for ($i = 0; $i -lt $Models.Count; $i++) {
+        $m = $Models[$i]
+        if ($m.Id -eq $last) { $default = $i + 1 }
+        Write-Host ("  {0}) {1,-7} {2}" -f ($i + 1), $m.Name, $m.Note)
+    }
+    while ($true) {
+        $answer = Read-Host "Model [$default]"
+        if (-not $answer) { $answer = $default }
+        $n = 0
+        if ([int]::TryParse("$answer", [ref]$n) -and $n -ge 1 -and $n -le $Models.Count) { break }
+        Write-Host "Type a number from 1 to $($Models.Count)."
+    }
+    $id = $Models[$n - 1].Id
+    Set-Content -Path $LastModelPath -Value $id -Encoding ASCII
+    $id
 }
 
 # ---- main ----
 $passArgs = @($args)
-if ($passArgs -contains '--gw-setup') { Save-GwConfig; exit 0 }
 
-$cfg = Get-GwConfig
 try {
-    $url = Get-TunnelUrl $cfg
+    $url = Get-TunnelUrl
     Set-Content -Path $LastUrlPath -Value $url -Encoding ASCII
 } catch {
-    Write-Warning "Could not read the URL from Neon: $($_.Exception.Message)"
+    Write-Warning "Could not read the gateway address: $($_.Exception.Message)"
     if (-not (Test-Path $LastUrlPath)) { exit 1 }
     $url = (Get-Content $LastUrlPath -Raw).Trim()
-    Write-Warning "Using the last known URL: $url"
+    Write-Warning "Using the last known address: $url"
 }
 
 if ($passArgs -contains '--gw-url') { $url; exit 0 }
 
-if (-not (Test-Gateway $url)) {
-    Write-Error "The gateway at $url does not answer. Is it running on the gateway PC?"
-    exit 1
-}
+try { Invoke-RestMethod -Uri "$url/health" -TimeoutSec 15 | Out-Null }
+catch { Write-Error "The gateway at $url does not answer. Is it running on the gateway PC?"; exit 1 }
 Write-Host "Gateway: $url"
-
-# Only this process and Aider see these; nothing is stored in the system environment.
-$env:ANTHROPIC_API_BASE = $url
-$env:ANTHROPIC_API_KEY = $cfg.api_key
 
 $aiderArgs = @()
 if (-not ($passArgs | Where-Object { $_ -like '--model*' })) {
-    $aiderArgs += @('--model', $cfg.model, '--no-show-model-warnings')
+    $aiderArgs += @('--model', (Select-Model))
 }
+$aiderArgs += '--no-show-model-warnings'
 $aiderArgs += $passArgs
+
+# Only this process and Aider see these.
+$env:ANTHROPIC_API_BASE = $url
+$env:ANTHROPIC_API_KEY = $GatewayKey
 & aider @aiderArgs
 exit $LASTEXITCODE

@@ -1,8 +1,5 @@
-# One-step setup for aider-gw on a Windows PC:
-#   1. installs Git (if missing) and Aider
-#   2. installs the aider-gw command
-#   3. adds it to your PATH
-#   4. asks for your credentials and checks they work
+# One-step setup for aider-gw on a Windows PC: installs Git (if missing), Aider and the
+# aider-gw command, adds them to your PATH and checks the gateway can be found.
 # Run it by double-clicking install.cmd. Running it again is safe (it updates).
 
 $ErrorActionPreference = 'Stop'
@@ -55,16 +52,10 @@ if (($userPath -split ';') -notcontains $Bin) {
     Write-Host "Added $Bin to your PATH."
 }
 Update-SessionPath
+# Settings file from older versions: no longer used.
+Remove-Item (Join-Path $HOME '.aider-gw.json') -ErrorAction SilentlyContinue
 
-# ---- 4. Credentials ----
-Write-Step 'Credentials'
-$config = Join-Path $HOME '.aider-gw.json'
-$ask = $true
-if (Test-Path $config) {
-    $ask = (Read-Host 'Credentials are already saved. Enter new ones? (y/N)') -match '^[yY]'
-}
-if ($ask) { & (Join-Path $Bin 'aider-gw.ps1') --gw-setup }
-
+# ---- 4. Check ----
 Write-Step 'Checking the connection'
 $url = $null
 try { $url = & (Join-Path $Bin 'aider-gw.ps1') --gw-url } catch { Write-Warning $_.Exception.Message }
@@ -73,5 +64,5 @@ if ($url) {
     Write-Host ''
     Write-Host 'Done. Open a NEW terminal, go to your project folder and type:  aider-gw' -ForegroundColor Green
 } else {
-    Write-Warning 'Could not find the gateway. Check the credentials and run install.cmd again.'
+    Write-Warning 'Could not find the gateway. Is it running on the gateway PC?'
 }
