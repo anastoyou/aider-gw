@@ -88,5 +88,13 @@ $aiderArgs += $passArgs
 # Only this process and Aider see these.
 $env:ANTHROPIC_API_BASE = $url
 $env:ANTHROPIC_API_KEY = $GatewayKey
-& aider @aiderArgs
+# Find Aider without relying on PATH: next to this script, then ~\.local\bin, then PATH.
+$aider = @((Join-Path $PSScriptRoot 'aider.exe'), (Join-Path $HOME '.local\bin\aider.exe')) |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $aider) { $aider = (Get-Command aider -ErrorAction SilentlyContinue).Source }
+if (-not $aider) {
+    Write-Error 'Aider is not installed. Run the install line again.'
+    exit 1
+}
+& $aider @aiderArgs
 exit $LASTEXITCODE
