@@ -49,6 +49,11 @@ if (Test-Path "$MinGit\cmd\git.exe") {
 }
 if (Get-Command git -ErrorAction SilentlyContinue) {
     Write-Host "Git is installed: $(git --version)"
+    # Commits need a name and email. Set this PC's user name if none is set yet.
+    if (-not (cmd /c 'git config --global user.name 2>nul')) { git config --global user.name $env:USERNAME }
+    if (-not (cmd /c 'git config --global user.email 2>nul')) {
+        git config --global user.email "$($env:USERNAME)@$($env:COMPUTERNAME.ToLower()).local"
+    }
 } else {
     throw 'Git could not be installed. Install it from https://git-scm.com/download/win and run this again.'
 }

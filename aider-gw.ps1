@@ -66,7 +66,25 @@ function Initialize-Repo {
         Write-Warning 'Git is not installed, so Aider cannot see your project. Run the install line again.'
         return
     }
-    if ((cmd /c 'git rev-parse --is-inside-work-tree 2>nul') -eq 'true') { return }
+    if ((cmd /c 'git rev-parse --is-inside-work-tree 2>nul') -eq 'true') {
+        # Folders that are separate git projects show up in a parent repo as unreadable links.
+        $links = @(cmd /c 'git ls-files -s 2>nul' | Where-Object { $_ -match '^160000 ' } |
+            ForEach-Object { ($_ -split "`t", 2)[1] })
+        if ($links.Count) {
+            Write-Warning ("These folders are separate git projects, and Aider can't see inside them from here: " +
+                ($links -join ', ') + ". Open one of them instead, e.g.:  cd `"$($links[0])`"")
+        }
+        return
+    }
+    # A folder holding other git projects is a parent folder, not a project: don't wrap it.
+    $nested = @(Get-ChildItem -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path (Join-Path $_.FullName '.git') } | ForEach-Object { $_.Name })
+    if ($nested.Count) {
+        # Starting here would make Aider wrap these projects in a parent repo it can't read.
+        Write-Host ("This folder contains separate git projects: " + ($nested -join ', ') + '.') -ForegroundColor Yellow
+        Write-Host "Open the one you want to work on, then run aider-gw again, e.g.:  cd `"$($nested[0])`"" -ForegroundColor Yellow
+        exit 1
+    }
     $skip = '\\(node_modules|\.git|\.venv|venv|env|__pycache__|dist|build|bin|obj|\.next|target)\\'
     $files = @(Get-ChildItem -File -Recurse -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -notmatch $skip })
