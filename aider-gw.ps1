@@ -100,8 +100,16 @@ try {
 
 if ($passArgs -contains '--gw-url') { $url; exit 0 }
 
-try { Invoke-RestMethod -Uri "$url/health" -TimeoutSec 15 | Out-Null }
-catch { Write-Error "The gateway at $url does not answer. Is it running on the gateway PC?"; exit 1 }
+# Right after a gateway restart, its new address can take a minute to start working.
+$up = $false
+for ($try = 1; $try -le 12 -and -not $up; $try++) {
+    try { Invoke-RestMethod -Uri "$url/health" -TimeoutSec 15 | Out-Null; $up = $true }
+    catch {
+        if ($try -eq 1) { Write-Host "Waiting for the gateway at $url ..." }
+        Start-Sleep -Seconds 5
+    }
+}
+if (-not $up) { Write-Error "The gateway at $url does not answer. Is it running on the gateway PC?"; exit 1 }
 Write-Host "Gateway: $url"
 Initialize-Repo
 
