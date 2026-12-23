@@ -62,7 +62,10 @@ function Select-Model {
 # Aider only sees files git tracks. A folder that isn't a repo yet gets one, with its
 # files committed, so the model can see the whole project from the first message.
 function Initialize-Repo {
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Warning 'Git is not installed, so Aider cannot see your project. Run the install line again.'
+        return
+    }
     if ((cmd /c 'git rev-parse --is-inside-work-tree 2>nul') -eq 'true') { return }
     $skip = '\\(node_modules|\.git|\.venv|venv|env|__pycache__|dist|build|bin|obj|\.next|target)\\'
     $files = @(Get-ChildItem -File -Recurse -Force -ErrorAction SilentlyContinue |
@@ -87,6 +90,9 @@ function Initialize-Repo {
 
 # ---- main ----
 $passArgs = @($args)
+# Portable Git from the installer, even if this window's PATH is out of date. Aider finds it too.
+$minGit = Join-Path $HOME '.local\mingit\cmd'
+if ((Test-Path "$minGit\git.exe") -and (($env:Path -split ';') -notcontains $minGit)) { $env:Path += ";$minGit" }
 
 try {
     $url = Get-TunnelUrl

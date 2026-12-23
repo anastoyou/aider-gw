@@ -18,14 +18,39 @@ function Update-SessionPath {
 
 # ---- 1. Git (Aider works inside git repositories) ----
 Write-Step 'Checking Git'
-if (Get-Command git -ErrorAction SilentlyContinue) {
-    Write-Host 'Git is installed.'
-} elseif (Get-Command winget -ErrorAction SilentlyContinue) {
-    Write-Host 'Installing Git...'
-    winget install --id Git.Git -e --silent --accept-package-agreements --accept-source-agreements
+$MinGit = Join-Path $HOME '.local\mingit'
+function Add-UserPath([string]$dir) {
+    $p = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (($p -split ';') -notcontains $dir) {
+        [Environment]::SetEnvironmentVariable('Path', $(if ($p) { "$($p.TrimEnd(';'));$dir" } else { $dir }), 'User')
+    }
+}
+if (-not (Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Write-Host 'Installing Git with winget...'
+    try { winget install --id Git.Git -e --silent --scope user --accept-package-agreements --accept-source-agreements } catch { }
     Update-SessionPath
+}
+if (-not (Get-Command git -ErrorAction SilentlyContinue) -and -not (Test-Path "$MinGit\cmd\git.exe")) {
+    # Portable Git from the official Git for Windows releases: no admin rights, no installer.
+    Write-Host 'Downloading portable Git (MinGit)...'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $rel = Invoke-RestMethod 'https://api.github.com/repos/git-for-windows/git/releases/latest' -Headers @{ 'User-Agent' = 'aider-gw' }
+    $asset = $rel.assets | Where-Object { $_.name -match '^MinGit-[\d.]+(\.windows\.\d+)?-64-bit\.zip$' } | Select-Object -First 1
+    if (-not $asset) { throw 'Could not find portable Git to download. Install Git from https://git-scm.com/download/win' }
+    $zip = Join-Path $env:TEMP $asset.name
+    Invoke-WebRequest -UseBasicParsing $asset.browser_download_url -OutFile $zip
+    Remove-Item $MinGit -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive $zip $MinGit -Force
+    Remove-Item $zip -ErrorAction SilentlyContinue
+}
+if (Test-Path "$MinGit\cmd\git.exe") {
+    Add-UserPath "$MinGit\cmd"
+    $env:Path += ";$MinGit\cmd"
+}
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    Write-Host "Git is installed: $(git --version)"
 } else {
-    Write-Warning 'Git is missing. Install it from https://git-scm.com/download/win and run this again.'
+    throw 'Git could not be installed. Install it from https://git-scm.com/download/win and run this again.'
 }
 
 # ---- 2. Aider ----
