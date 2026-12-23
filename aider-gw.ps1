@@ -59,6 +59,32 @@ function Select-Model {
     $id
 }
 
+# Aider only sees files git tracks. A folder that isn't a repo yet gets one, with its
+# files committed, so the model can see the whole project from the first message.
+function Initialize-Repo {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return }
+    if ((cmd /c 'git rev-parse --is-inside-work-tree 2>nul') -eq 'true') { return }
+    $skip = '\\(node_modules|\.git|\.venv|venv|env|__pycache__|dist|build|bin|obj|\.next|target)\\'
+    $files = @(Get-ChildItem -File -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notmatch $skip })
+    if ($files.Count -eq 0) { return }
+    if ($files.Count -gt 5000) {
+        Write-Warning "This folder has $($files.Count) files. Open one project folder instead of a parent folder."
+        return
+    }
+    if (-not (Test-Path .gitignore)) {
+        @('node_modules/', '.venv/', 'venv/', 'env/', '__pycache__/', 'dist/', 'build/', 'bin/', 'obj/',
+          '.next/', 'target/', '*.log', '.env', '.aider*') | Set-Content .gitignore -Encoding ASCII
+    }
+    $who = @()
+    if (-not (cmd /c 'git config user.name 2>nul')) { $who += @('-c', 'user.name=aider-gw') }
+    if (-not (cmd /c 'git config user.email 2>nul')) { $who += @('-c', 'user.email=aider-gw@localhost') }
+    Write-Host "Creating a git repository with your $($files.Count) files (aider-gw)..."
+    git init -q
+    git add -A
+    git @who commit -q -m 'Initial commit (aider-gw)' | Out-Null
+}
+
 # ---- main ----
 $passArgs = @($args)
 
@@ -77,12 +103,26 @@ if ($passArgs -contains '--gw-url') { $url; exit 0 }
 try { Invoke-RestMethod -Uri "$url/health" -TimeoutSec 15 | Out-Null }
 catch { Write-Error "The gateway at $url does not answer. Is it running on the gateway PC?"; exit 1 }
 Write-Host "Gateway: $url"
+Initialize-Repo
 
 $aiderArgs = @()
 if (-not ($passArgs | Where-Object { $_ -like '--model*' })) {
     $aiderArgs += @('--model', (Select-Model))
 }
 $aiderArgs += '--no-show-model-warnings'
+# Work as hands-free as Aider allows. Each one is skipped if you pass it yourself.
+$auto = [ordered]@{
+    '--yes-always'      = @('--yes-always')               # no confirmations: git init, add files, run commands
+    '--edit-format'     = @('--edit-format', 'diff')      # change only the needed lines, not whole files
+    '--map-tokens'      = @('--map-tokens', '8192')       # bigger project overview for the model
+    '--check-update'    = @('--no-check-update')
+    '--analytics'       = @('--no-analytics')
+}
+foreach ($flag in $auto.Keys) {
+    if (-not ($passArgs | Where-Object { $_ -like "$flag*" -or $_ -like ($flag -replace '^--', '--no-') + '*' })) {
+        $aiderArgs += $auto[$flag]
+    }
+}
 $aiderArgs += $passArgs
 
 # Only this process and Aider see these.

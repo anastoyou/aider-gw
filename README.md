@@ -47,7 +47,20 @@ Model [2]:
 | `aider-gw --model anthropic/claude-opus-4-5` | Skip the menu |
 | `aider-gw --gw-url` | Show the gateway's current address |
 
-Inside Aider: `/add file` adds a file, `/undo` reverts the last change, `/exit` quits.
+`aider-gw` runs Aider hands-free:
+- **No confirmations** (`--yes-always`): Aider adds the files the model asks for, creates files and
+  runs the commands it suggests without asking.
+- **Sees your project:** if the folder isn't a git repository yet, `aider-gw` creates one and commits
+  your files first (skipping `node_modules`, `venv`, `dist` and similar), so the model gets a map of
+  the whole project from the first message.
+- **Small edits** (`--edit-format diff`) and a **bigger project map** (`--map-tokens 8192`).
+
+Pass a flag yourself to override one, e.g. `aider-gw --no-yes-always` to confirm each step.
+
+Open one project folder, not a parent folder with many projects in it.
+
+Inside Aider: `/add file` adds a file, `/run cmd` runs a command, `/undo` reverts the last change,
+`/exit` quits.
 
 ## If something goes wrong
 
