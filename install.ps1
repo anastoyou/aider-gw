@@ -1,7 +1,10 @@
 # One-step setup for aider-gw on a Windows PC: installs Git (if missing), Aider and the
 # aider-gw command, adds them to your PATH and checks the gateway can be found.
-# Run it by double-clicking install.cmd. Running it again is safe (it updates).
+# Install with one line in PowerShell (nothing to download first):
+#   irm https://raw.githubusercontent.com/anastoyou/aider-gw/main/install.ps1 | iex
+# or double-click install.cmd in a downloaded copy. Running it again is safe (it updates).
 
+& {   # own scope: nothing but PATH leaks into the caller's session when run with iex
 $ErrorActionPreference = 'Stop'
 $Bin = Join-Path $HOME '.local\bin'
 New-Item -ItemType Directory -Force $Bin | Out-Null
@@ -44,7 +47,15 @@ if (Test-Path $aider) {
 
 # ---- 3. aider-gw command and PATH ----
 Write-Step 'Installing the aider-gw command'
-Copy-Item (Join-Path $PSScriptRoot 'aider-gw.ps1'), (Join-Path $PSScriptRoot 'aider-gw.cmd') $Bin -Force
+$Repo = 'https://raw.githubusercontent.com/anastoyou/aider-gw/main'
+foreach ($f in 'aider-gw.ps1', 'aider-gw.cmd') {
+    $local = if ($PSScriptRoot) { Join-Path $PSScriptRoot $f } else { $null }
+    if ($local -and (Test-Path $local)) {
+        Copy-Item $local $Bin -Force                       # run from a downloaded copy
+    } else {
+        Invoke-WebRequest -UseBasicParsing "$Repo/$f" -OutFile (Join-Path $Bin $f)   # one-line install
+    }
+}
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($userPath -split ';') -notcontains $Bin) {
     $newPath = if ($userPath) { "$($userPath.TrimEnd(';'));$Bin" } else { $Bin }
@@ -62,7 +73,8 @@ try { $url = & (Join-Path $Bin 'aider-gw.ps1') --gw-url } catch { Write-Warning 
 if ($url) {
     Write-Host "Gateway found: $url" -ForegroundColor Green
     Write-Host ''
-    Write-Host 'Done. Open a NEW terminal, go to your project folder and type:  aider-gw' -ForegroundColor Green
+    Write-Host 'Done. Go to your project folder and type:  aider-gw' -ForegroundColor Green
 } else {
     Write-Warning 'Could not find the gateway. Is it running on the gateway PC?'
+}
 }

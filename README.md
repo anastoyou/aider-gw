@@ -5,15 +5,25 @@ It always connects to the gateway's current address, even after the gateway rest
 
 ## Install
 
-1. Download this repository (**Code → Download ZIP**, then unzip) or `git clone` it.
-2. Double-click **`install.cmd`**.
+Paste this one line into **PowerShell** and press Enter:
 
-That's all: no questions. It installs Git (if missing), Aider and the `aider-gw` command, adds them
-to your PATH, and checks that it can find the gateway. Running it again is safe: it updates.
+```powershell
+irm https://raw.githubusercontent.com/anastoyou/aider-gw/main/install.ps1 | iex
+```
+
+Or in **cmd**:
+
+```cmd
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/anastoyou/aider-gw/main/install.ps1 | iex"
+```
+
+That's all: no download, no questions. It installs Git (if missing), Aider and the `aider-gw`
+command, adds them to your PATH, and checks that it can find the gateway. Run the same line again to
+update.
 
 ## Use
 
-Open a **new** terminal, then:
+In the same terminal, or any new one:
 
 ```cmd
 cd C:\path\to\your\project
